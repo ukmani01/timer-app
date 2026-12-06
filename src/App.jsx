@@ -9,6 +9,7 @@ const STORAGE_KEY = "taskflow-tasks-v2";
 const MAX_TITLE = 60;
 const MAX_DESCRIPTION = 200;
 const MAX_DURATION = 1440; // 24 hours (in minutes)
+const POPUP_MS = 10000; // alert popup stays visible for 10 seconds
 const COMPLETE_MESSAGE = "Your task has been completed successfully!";
 
 const EMPTY_FORM = {
@@ -72,6 +73,39 @@ function Field({ id, label, error, hint, children }) {
         </p>
       )}
     </div>
+  );
+}
+
+/* Alert content shared by the popup and the bell panel */
+function AlertBody({ task, onRestart, onFinish }) {
+  return (
+    <>
+      <div className="alert-icon">
+        <Icon name="bell" size={20} />
+      </div>
+
+      <div className="alert-body">
+        <strong className="alert-title">{task.title}</strong>
+        <p className="alert-message">{COMPLETE_MESSAGE}</p>
+        <span className="alert-sub">
+          Time's up · {formatDuration(task.duration)} finished
+        </span>
+
+        <div className="alert-actions">
+          <button
+            className="alert-btn alert-btn-primary"
+            onClick={() => onRestart(task.id)}
+          >
+            <Icon name="reset" size={15} />
+            Restart
+          </button>
+          <button className="alert-btn" onClick={() => onFinish(task.id)}>
+            <Icon name="check" size={15} />
+            Finished
+          </button>
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -292,18 +326,50 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [toast, setToast] = useState(null);
   const [now, setNow] = useState(() => Date.now());
+  const [showPanel, setShowPanel] = useState(false); // bell panel
+  const [popupIds, setPopupIds] = useState([]); // alerts currently shown as popup
 
   const submittingRef = useRef(false); // blocks double submit
   const tasksRef = useRef(tasks); // latest tasks for the timer tick
   const handledRef = useRef(new Set()); // tasks whose completion was handled
   const audioCtxRef = useRef(null);
   const toastTimeoutRef = useRef(null);
+  const popupTimersRef = useRef({}); // auto-hide timers for popups
+  const bellRef = useRef(null);
+  const dirtyRef = useRef({}); // fields the user has actually edited
 
   const hasRunning = tasks.some((t) => t.status === "pending" && t.endTime);
 
   useEffect(() => {
     tasksRef.current = tasks;
   }, [tasks]);
+
+  /* ---------- Alert popups (auto-hide after 10s, bell keeps them) ---------- */
+
+  const dismissPopup = useCallback((id) => {
+    clearTimeout(popupTimersRef.current[id]);
+    delete popupTimersRef.current[id];
+    setPopupIds((prev) => prev.filter((x) => x !== id));
+  }, []);
+
+  const showPopups = useCallback(
+    (ids) => {
+      ids.forEach((id) => {
+        clearTimeout(popupTimersRef.current[id]);
+        popupTimersRef.current[id] = setTimeout(
+          () => dismissPopup(id),
+          POPUP_MS
+        );
+      });
+      setPopupIds((prev) => [...prev.filter((x) => !ids.includes(x)), ...ids]);
+    },
+    [dismissPopup]
+  );
+
+  useEffect(() => {
+    const timers = popupTimersRef.current;
+    return () => Object.values(timers).forEach(clearTimeout);
+  }, []);
 
   // Persist tasks (timestamps are saved, so refresh keeps the timers correct)
   useEffect(() => {
@@ -394,8 +460,9 @@ export default function App() {
       )
     );
 
+    showPopups(finished.map((t) => t.id));
     playNotificationSound(); // once, even if several tasks finish together
-  }, []);
+  }, [showPopups]);
 
   useEffect(() => {
     if (!hasRunning) return;
@@ -445,6 +512,8 @@ export default function App() {
 
   function openCreateModal() {
     submittingRef.current = false;
+    dirtyRef.current = {};
+    setShowPanel(false);
     setEditingId(null);
     setFormData(EMPTY_FORM);
     setTouched({});
@@ -453,6 +522,8 @@ export default function App() {
 
   function openEditModal(task) {
     submittingRef.current = false;
+    dirtyRef.current = {};
+    setShowPanel(false);
     setEditingId(task.id);
     setFormData({
       title: task.title,
@@ -473,16 +544,41 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!showModal && !deleteTarget) return;
+    if (!showModal && !deleteTarget && !showPanel) return;
 
     function handleEscape(e) {
       if (e.key !== "Escape") return;
       if (deleteTarget) setDeleteTarget(null);
-      else closeModal();
+      else if (showModal) closeModal();
+      else setShowPanel(false);
     }
 
     window.addEventListener("keydown", handleEscape);
     return () => window.removeEventListener("keydown", handleEscape);
+  }, [showModal, deleteTarget, showPanel]);
+
+  // Close the bell panel when clicking outside it
+  useEffect(() => {
+    if (!showPanel) return;
+
+    function handleOutside(e) {
+      if (bellRef.current && !bellRef.current.contains(e.target)) {
+        setShowPanel(false);
+      }
+    }
+
+    document.addEventListener("pointerdown", handleOutside);
+    return () => document.removeEventListener("pointerdown", handleOutside);
+  }, [showPanel]);
+
+  // Stop the page behind a modal from scrolling
+  useEffect(() => {
+    if (!showModal && !deleteTarget) return;
+    const original = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = original;
+    };
   }, [showModal, deleteTarget]);
 
   /* ---------- Form ---------- */
@@ -503,12 +599,18 @@ export default function App() {
 
   function handleChange(e) {
     const { name, value } = e.target;
+    dirtyRef.current[name] = true;
     setFormData((prev) => ({ ...prev, [name]: value }));
+    setTouched((prev) => ({ ...prev, [name]: true }));
   }
 
+  // Only show an error on blur if the user actually edited the field.
+  // Merely tapping through an empty form no longer shows red errors.
   function handleBlur(e) {
     const { name } = e.target;
-    setTouched((prev) => ({ ...prev, [name]: true }));
+    if (dirtyRef.current[name]) {
+      setTouched((prev) => ({ ...prev, [name]: true }));
+    }
   }
 
   function inputProps(name) {
@@ -556,6 +658,9 @@ export default function App() {
 
     if (editingId !== null) {
       handledRef.current.delete(editingId);
+      if (editingTask && editingTask.duration !== clean.duration) {
+        dismissPopup(editingId);
+      }
 
       setTasks((prev) =>
         prev.map((t) => {
@@ -630,6 +735,7 @@ export default function App() {
   // Back to full duration, pending, not running
   function resetTask(id) {
     handledRef.current.delete(id);
+    dismissPopup(id);
 
     setTasks((prev) =>
       prev.map((t) =>
@@ -649,6 +755,7 @@ export default function App() {
   // Restart from the time-up alert: reset AND start again
   function restartFromAlert(id) {
     unlockAudio();
+    dismissPopup(id);
     const current = Date.now();
     setNow(current);
     handledRef.current.delete(id);
@@ -669,12 +776,26 @@ export default function App() {
   }
 
   function dismissAlert(id) {
+    dismissPopup(id);
     setTasks((prev) =>
       prev.map((t) => (t.id === id ? { ...t, alertPending: false } : t))
     );
   }
 
+  // "Mark all finished" in the bell panel
+  function finishAllAlerts() {
+    Object.keys(popupTimersRef.current).forEach((id) =>
+      clearTimeout(popupTimersRef.current[id])
+    );
+    popupTimersRef.current = {};
+    setPopupIds([]);
+    setTasks((prev) =>
+      prev.map((t) => (t.alertPending ? { ...t, alertPending: false } : t))
+    );
+  }
+
   function markCompleted(id) {
+    dismissPopup(id);
     setTasks((prev) =>
       prev.map((t) =>
         t.id === id
@@ -693,6 +814,7 @@ export default function App() {
     if (!deleteTarget) return;
     const id = deleteTarget.id;
     handledRef.current.delete(id);
+    dismissPopup(id);
     setTasks((prev) => prev.filter((t) => t.id !== id));
     setDeleteTarget(null);
     showToast("Task deleted.");
@@ -736,46 +858,93 @@ export default function App() {
         </div>
 
         <div className="header-right">
+          <div className="bell-wrap" ref={bellRef}>
+            <button
+              className="bell-btn"
+              onClick={() => setShowPanel((open) => !open)}
+              aria-label={`Notifications${
+                alertTasks.length ? `, ${alertTasks.length} new` : ""
+              }`}
+              aria-haspopup="true"
+              aria-expanded={showPanel}
+            >
+              <Icon name="bell" size={20} />
+              {alertTasks.length > 0 && (
+                <span className="bell-badge">
+                  {alertTasks.length > 9 ? "9+" : alertTasks.length}
+                </span>
+              )}
+            </button>
+
+            {showPanel && (
+              <div
+                className="notif-panel"
+                role="dialog"
+                aria-label="Notifications"
+              >
+                <div className="notif-header">
+                  <h2>Notifications</h2>
+                  {alertTasks.length > 1 && (
+                    <button className="link-btn" onClick={finishAllAlerts}>
+                      Mark all finished
+                    </button>
+                  )}
+                </div>
+
+                {alertTasks.length === 0 ? (
+                  <div className="notif-empty">
+                    <Icon name="check" size={22} />
+                    <p>You're all caught up.</p>
+                  </div>
+                ) : (
+                  <ul className="notif-list">
+                    {alertTasks.map((task) => (
+                      <li className="notif-item" key={task.id}>
+                        <AlertBody
+                          task={task}
+                          onRestart={restartFromAlert}
+                          onFinish={dismissAlert}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+
           <span className="workspace-label">Personal</span>
           <div className="profile-avatar">M</div>
         </div>
       </header>
 
-      {/* Time-up alerts (like a chat notification) */}
-      {alertTasks.length > 0 && (
-        <div className="alert-stack" role="region" aria-label="Task alerts">
-          {alertTasks.map((task) => (
-            <div className="alert-card" role="alert" key={task.id}>
-              <div className="alert-icon">
-                <Icon name="bell" size={20} />
+      {/* Time-up popups: 10 seconds, never over a form, then they live in the bell */}
+      {!showModal && !deleteTarget && !showPanel && (
+        <div className="popup-stack" aria-live="assertive">
+          {alertTasks
+            .filter((t) => popupIds.includes(t.id))
+            .slice(-3)
+            .map((task) => (
+              <div className="alert-card" role="alert" key={task.id}>
+                <AlertBody
+                  task={task}
+                  onRestart={restartFromAlert}
+                  onFinish={dismissAlert}
+                />
+                <button
+                  className="popup-close"
+                  onClick={() => dismissPopup(task.id)}
+                  aria-label="Hide popup (still available in notifications)"
+                  title="Hide (stays in notifications)"
+                >
+                  <Icon name="close" size={16} />
+                </button>
+                <span
+                  className="popup-timer"
+                  style={{ animationDuration: `${POPUP_MS}ms` }}
+                />
               </div>
-
-              <div className="alert-body">
-                <strong className="alert-title">{task.title}</strong>
-                <p className="alert-message">{COMPLETE_MESSAGE}</p>
-                <span className="alert-sub">
-                  Time's up · {formatDuration(task.duration)} finished
-                </span>
-
-                <div className="alert-actions">
-                  <button
-                    className="alert-btn alert-btn-primary"
-                    onClick={() => restartFromAlert(task.id)}
-                  >
-                    <Icon name="reset" size={15} />
-                    Restart
-                  </button>
-                  <button
-                    className="alert-btn"
-                    onClick={() => dismissAlert(task.id)}
-                  >
-                    <Icon name="check" size={15} />
-                    Finished
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
+            ))}
         </div>
       )}
 
@@ -912,21 +1081,21 @@ export default function App() {
                         isRunning ? "row-running" : ""
                       } ${task.alertPending ? "row-timeup" : ""}`}
                     >
-                      <td className="col-sno">{index + 1}</td>
+                      <td className="col-sno" data-label="No.">{index + 1}</td>
 
-                      <td className="cell-title">{task.title}</td>
+                      <td className="cell-title" data-label="Task">{task.title}</td>
 
-                      <td>
+                      <td className="cell-desc-td" data-label="Description">
                         <p className="cell-desc" title={task.description}>
                           {task.description || "—"}
                         </p>
                       </td>
 
-                      <td className="nowrap">{formatDate(task.date)}</td>
-                      <td className="nowrap">{formatClock(task.time)}</td>
-                      <td className="nowrap">{formatDuration(task.duration)}</td>
+                      <td className="nowrap" data-label="Date">{formatDate(task.date)}</td>
+                      <td className="nowrap" data-label="Time">{formatClock(task.time)}</td>
+                      <td className="nowrap" data-label="Duration">{formatDuration(task.duration)}</td>
 
-                      <td className="nowrap">
+                      <td className="nowrap" data-label="Timer">
                         {task.alertPending ? (
                           <span className="timer-chip timer-timeup">
                             <Icon name="warning" size={14} />
@@ -944,7 +1113,7 @@ export default function App() {
                         )}
                       </td>
 
-                      <td className="nowrap">
+                      <td className="nowrap" data-label="Status">
                         <span
                           className={`badge ${
                             isCompleted ? "badge-completed" : "badge-pending"
@@ -954,7 +1123,7 @@ export default function App() {
                         </span>
                       </td>
 
-                      <td className="col-actions">
+                      <td className="col-actions" data-label="Action">
                         <div className="row-actions">
                           {isRunning ? (
                             <button

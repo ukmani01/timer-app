@@ -747,16 +747,14 @@ textarea:focus-visible {
    11. TIME-UP ALERTS + TOAST
 ===================================== */
 
-.alert-stack {
+.popup-stack {
   position: fixed;
-  top: 80px;
+  top: 76px;
   right: 20px;
-  z-index: 300;
+  z-index: 150; /* below modals (200) so it never covers a form */
 
   width: 380px;
   max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 100px);
-  overflow-y: auto;
 
   display: flex;
   flex-direction: column;
@@ -764,10 +762,13 @@ textarea:focus-visible {
 }
 
 .alert-card {
+  position: relative;
+  overflow: hidden;
+
   display: flex;
   gap: 12px;
 
-  padding: 14px 16px;
+  padding: 14px 40px 17px 16px;
 
   background: var(--surface);
   border: 1px solid #f3c5c5;
@@ -870,6 +871,188 @@ textarea:focus-visible {
 
 .alert-btn-primary:hover {
   background: var(--danger-dark);
+}
+
+/* Close button + 10-second countdown bar on the popup */
+.popup-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+
+  width: 28px;
+  height: 28px;
+
+  display: grid;
+  place-items: center;
+
+  background: transparent;
+  color: var(--muted);
+
+  border: none;
+  border-radius: 6px;
+}
+
+.popup-close:hover {
+  background: #f0f2f6;
+  color: var(--text);
+}
+
+.popup-timer {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+
+  width: 100%;
+  height: 3px;
+
+  background: var(--danger);
+  transform-origin: left;
+
+  animation-name: drain;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes drain {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* =====================================
+   11b. NOTIFICATION BELL
+===================================== */
+
+.bell-wrap {
+  position: relative;
+}
+
+.bell-btn {
+  position: relative;
+
+  width: 40px;
+  height: 40px;
+
+  display: grid;
+  place-items: center;
+
+  background: transparent;
+  color: #4a5468;
+
+  border: none;
+  border-radius: 50%;
+
+  transition: background 0.2s;
+}
+
+.bell-btn:hover,
+.bell-btn[aria-expanded="true"] {
+  background: #eef1f7;
+}
+
+.bell-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+
+  min-width: 18px;
+  height: 18px;
+
+  display: grid;
+  place-items: center;
+
+  padding: 0 5px;
+
+  background: var(--danger);
+  color: white;
+
+  border: 2px solid var(--surface);
+  border-radius: 999px;
+
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  box-sizing: content-box;
+}
+
+.notif-panel {
+  position: absolute;
+  top: 50px;
+  right: 0;
+  z-index: 160;
+
+  width: 380px;
+  max-width: calc(100vw - 24px);
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+
+  box-shadow: 0 12px 32px rgba(20, 35, 70, 0.14);
+}
+
+.notif-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.notif-header h2 {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.2px;
+}
+
+.link-btn {
+  background: none;
+  border: none;
+
+  color: var(--primary-dark);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+.notif-list {
+  list-style: none;
+}
+
+.notif-item {
+  display: flex;
+  gap: 12px;
+
+  padding: 14px 16px;
+
+  border-bottom: 1px solid #eef0f5;
+  border-left: 4px solid var(--danger);
+  background: #fffafa;
+}
+
+.notif-item:last-child {
+  border-bottom: none;
+}
+
+.notif-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+
+  padding: 34px 16px;
+
+  color: var(--success);
+}
+
+.notif-empty p {
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .toast {
@@ -1231,9 +1414,127 @@ textarea:focus-visible {
     display: none;
   }
 
-  /* The table scrolls sideways; hint at it with a tighter min-width */
-  .task-table {
-    min-width: 980px;
+  /* Table turns into stacked task cards (still real table markup) */
+  .table-wrap {
+    background: transparent;
+    border: none;
+    overflow: visible;
+  }
+
+  .task-table,
+  .task-table tbody {
+    display: block;
+    min-width: 0;
+  }
+
+  .task-table thead {
+    display: none;
+  }
+
+  .task-table tbody tr {
+    display: block;
+
+    margin-bottom: 12px;
+    padding: 14px 16px;
+
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+
+  .task-table tbody tr.row-running {
+    background: #f6f8ff;
+  }
+
+  .task-table tbody tr.row-timeup {
+    background: var(--danger-bg);
+    border-color: #f3c5c5;
+  }
+
+  .task-table td,
+  .task-table tbody tr:last-child td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+
+    padding: 7px 0;
+    border: none;
+
+    text-align: right;
+  }
+
+  .task-table td::before {
+    content: attr(data-label);
+
+    flex-shrink: 0;
+
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .task-table td.col-sno {
+    display: none;
+  }
+
+  .task-table td.cell-title {
+    display: block;
+    max-width: none;
+    min-width: 0;
+
+    padding: 0 0 4px;
+
+    font-size: 16px;
+    text-align: left;
+  }
+
+  .task-table td.cell-title::before,
+  .task-table td.cell-desc-td::before {
+    display: none;
+  }
+
+  .task-table td.cell-desc-td {
+    display: block;
+    padding: 0 0 8px;
+    text-align: left;
+  }
+
+  .cell-desc {
+    min-width: 0;
+    max-width: none;
+  }
+
+  .task-table td.col-actions {
+    display: block;
+    width: auto;
+
+    margin-top: 8px;
+    padding-top: 12px;
+
+    border-top: 1px solid var(--border);
+    text-align: left;
+  }
+
+  .task-table td.col-actions::before {
+    display: none;
+  }
+
+  .row-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .row-btn {
+    flex: 1;
+    min-width: 96px;
+    height: 40px;
+  }
+
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+    border-color: var(--border);
   }
 
   .floating-create {
@@ -1247,9 +1548,32 @@ textarea:focus-visible {
     display: none;
   }
 
-  .alert-stack {
+  .popup-stack {
     top: 68px;
-    right: 16px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+  }
+
+  .notif-panel {
+    position: fixed;
+    top: 66px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+  }
+
+  /* 16px inputs stop iOS from zooming in on focus */
+  .field input,
+  .field textarea {
+    font-size: 16px;
+    min-height: 46px;
+  }
+
+  .field textarea {
+    min-height: 90px;
   }
 
   .toast {
